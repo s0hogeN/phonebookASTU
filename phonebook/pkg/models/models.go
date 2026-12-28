@@ -1,47 +1,34 @@
 package models
 
-import (
-	"errors"
-)
+import "strings"
 
-var ErrorNoRecord = errors.New("models: подходящей записи не найдено")
-
-// Сотрудники
-type Employees struct {
-	ID        int    `json:"id"`        // Индекс сотрудника
-	Fio       string `json:"fio"`       // ФИО сотрудника
-	Unit      string `json:"unit"`      // Подразделение
-	JobTitle  string `json:"job_title"` // Должность
-	Email     string `json:"email"`     // Почта
-	Cabinet   string `json:"cabinet"`   // Номер кабинета
-	ShortNum  string `json:"short_num"` // Короткий номер
+type Employee struct {
+	ID        int    `json:"id"`
+	Fio       string `json:"fio"`
+	Unit      string `json:"unit"`
+	JobTitle  string `json:"job_title"`
+	Email     string `json:"email"`
+	Cabinet   string `json:"cabinet"`
+	ShortNum  string `json:"short_num"`
 	UnitGen   string `json:"unit_general"`
 	SerialNum int    `json:"serialnum"`
 	Parent    string `json:"parent"`
+	Version   string `json:"version,omitempty"`
 }
 
-// Подразделения
-type Units struct {
+type Unit struct {
 	ID        int    `json:"id"`
 	Label     string `json:"label"`
 	SerialNum int    `json:"serialnum"`
 	Visible   int    `json:"visible"`
 	Email     string `json:"email"`
 	Phone     string `json:"phone"`
+	Version   string `json:"version,omitempty"`
 }
 
-// Подразделения с сотрудниками
-type EmpUnit struct {
-	Unit      Units       `json:"unit"`
-	Employees []Employees `json:"employees"`
+type Group struct {
+	Unit      Unit       `json:"unit"`
+	Employees []Employee `json:"employees"`
 }
 
-type Users struct {
-	ID    int
-	Login string
-	Pass  string
-}
-
-type Table_audit struct {
-	LastMod string
-}
+func Key(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }

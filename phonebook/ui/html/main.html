@@ -1,12 +1,10 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-16">
+    <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="/static/css/style.css">
-    <link rel="stylesheet" href="/static/css/simplebar.css" />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@700&display=swap" rel="stylesheet">
-    <script src="/static/js/simplebar.min.js"></script>
+    <script defer src="/static/js/search.js"></script>
     <link href="/static/img/favicon.ico" rel="shortcut icon" type="image/x-icon">
     <title>Справочник</title>
 </head>
@@ -16,17 +14,7 @@
             <a href="/"><img class="header-img" src="/static/img/AGTU.png"></a>
             <a href="/"><div class="header-title">Телефонный справочник АГТУ</div></a>
         </div>
-        <!-- <div class="header-part2">
-            <div class="identified">
-                <img src="../static/img/guest_1.png">
-                <p>Гость</p>
-            </div>
-            <a href="/author">
-                <div class="header-login-btn">
-                    <p>Войти</p>
-                </div>
-            </a>
-        </div> -->
+        <a class="sign-in" href="/author">Войти</a>
     </header>
     <main>
         <div id="list">
@@ -42,78 +30,37 @@
                         <div class="site-template">Личный кабинет студента: <a href="https://kabinet.astu.ru">kabinet.astu.ru</a></div>
                         <div class="site-template">Расписание занятий: <a href="https://table.astu.ru">table.astu.ru</a></div>
                         <div class="site-template">Дата последнего обновления справочника: 
-                          {{if .Audit}}
-                              <b>{{.Audit.LastMod}}</b>
-                          {{end}}
+                          {{if .LastMod}}
+                              <b>{{.LastMod}}</b>
+                          {{else}}—{{end}}
                         </div>
                     </div>
                 </div>
             </div>
           </div>
           <div class="download">
-            <button id="download-button" onclick="downloadExcel()">Скачать справочник</button>
+            <button id="download-button">Скачать справочник</button>
           </div>
-          <script>
-            function downloadExcel() {
-                // Показываем индикатор загрузки
-                const btn = event.target;
-                const originalText = btn.textContent;
-                btn.textContent = 'Генерация...';
-                btn.disabled = true;
-                
-                // Создаем запрос
-                fetch('/download-excel')
-                    .then(response => {
-                        if (!response.ok) {
-                            throw new Error('Ошибка сервера');
-                        }
-                        return response.blob();
-                    })
-                    .then(blob => {
-                        // Создаем ссылку для скачивания
-                        const url = window.URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.style.display = 'none';
-                        a.href = url;
-                        a.download = 'report_' + new Date().toISOString().split('T')[0] + '.xlsx';
-                        
-                        document.body.appendChild(a);
-                        a.click();
-                        
-                        // Очистка
-                        window.URL.revokeObjectURL(url);
-                        document.body.removeChild(a);
-                    })
-                    .catch(error => {
-                        console.error('Ошибка:', error);
-                        alert('Ошибка при скачивании файла');
-                    })
-                    .finally(() => {
-                        // Восстанавливаем кнопку
-                        btn.textContent = originalText;
-                        btn.disabled = false;
-                    });
-            }
-        </script>
+
         </div>
 
             
             <div class="line-pod"></div>
             <div class="units-dropdown">
                 <div class="units-controls">
-                    <button id="units-toggle" class="dropdown-toggle" aria-expanded="false">Выбрать подразделение</button>
+                    <button id="units-toggle" aria-controls="units-menu" class="dropdown-toggle" aria-expanded="false">Выбрать подразделение</button>
                     <div class="units-search">
                         <img src="/static/img/icon-search.png" alt="Search" class="search-icon">
-                        <input type="text" placeholder="Найти..." id="search">
+                        <input type="search" aria-label="Поиск по справочнику" placeholder="Найти..." id="search">
                     </div>
                 </div>
                 <div id="units-menu" class="dropdown-menu" hidden>
-                    <div data-simplebar class="button-list" id="btn-list">
+                    <input type="search" id="filter-units" aria-label="Поиск подразделения" placeholder="Найти подразделение">
+                    <p id="no-units" hidden>Подразделения не найдены</p>
+                    <div class="button-list" id="btn-list">
                         {{range .Units}}
                           {{if eq .Visible 1}}
-                          <div class="button-el" id="btn-{{.ID}}">
-                            {{.Label}}
-                          </div>
+                          <button class="button-el" data-id="{{.ID}}" id="btn-{{.ID}}">{{.Label}}</button>
                           {{end}}
                         {{end}}
                     </div>
@@ -125,18 +72,18 @@
                             <div class="el-title job-title job-general">Должность</div>
                             <div class="el-title phone-num phone-title" id="contact-title">Номер телефона</div>
                             <div class="el-title short-phone-num">Короткий номер<br>
-                              <div style="font-size: 10px; color:#9e9fa5;">*только с телефонов АГТУ</div>
+                              <div class="phone-help">*только с телефонов АГТУ</div>
                             </div>
                             <div class="el-title fio-title" id="info-title">ФИО</div>
                             <div class="el-title email email-title">Email</div>
                             <div class="el-title cabinet cabinet-title">Кабинет</div>
                         </div>
-                        <div id="container-main">
+                        <div id="container-main" aria-live="polite">
                           <div class="tutorial">
                             <h2>Как пользоваться справочником?</h2>
                             <h3>Довольно просто!</h3>
-                            <div>Если хотите искать <b>по подразделениям</b>, то жмёте на <b>эту кнопку</b> <img src="/static/img/image_btn.png" title="Это картинка кнопки" width="18%" style="vertical-align: middle"> и выбираете нужное вам.</div>
-                            <div>А если вы знаете <b>Фамилию</b>, <b>номер телефона</b>, или любую <b>другую информацию</b>, то смело можете писать всё в строку <b>поиска</b> <img src="/static/img/image_search.png" title="Это картинка поиска" width="12%" style="vertical-align: middle">. Сайт выведет нужную вам информацию сразу.</div>
+                            <div>Если хотите искать <b>по подразделениям</b>, то жмёте на <b>эту кнопку</b> <img src="/static/img/image_btn.png" title="Это картинка кнопки" width="18%" alt=""> и выбираете нужное вам.</div>
+                            <div>А если вы знаете <b>Фамилию</b>, <b>номер телефона</b>, или любую <b>другую информацию</b>, то смело можете писать всё в строку <b>поиска</b> <img src="/static/img/image_search.png" title="Это картинка поиска" width="12%" alt="">. Сайт выведет нужную вам информацию сразу.</div>
                           </div>
                         </div>
                 </div>
@@ -153,90 +100,8 @@
                 Приемная комиссия: +7(8512)61-41-45, 8(800)700-25-04<br>
                 Пн-Пт: 8.30 -17.00, Сб: 8.30 - 13.00
             </div>
-            <div class="footer-copy">© 2010-2025<br>Все права защищены. astu.ru</div>
+            <div class="footer-copy">© АГТУ<br>Все права защищены. astu.ru</div>
         </div>
     </footer>
-    <script src="/static/js/search.js"></script>
-    <script src="/static/js/order-btn.js"></script>
-    <script src="/static/js/scrollbar.js"></script>
-    <script>
-      (function() {
-        var toggle = document.getElementById('units-toggle');
-        var menu = document.getElementById('units-menu');
-        if (!toggle || !menu) return;
-        function openMenu() {
-          menu.removeAttribute('hidden');
-          // Force reflow to ensure transition starts
-          void menu.offsetHeight;
-          menu.classList.add('open');
-        }
-        function closeMenu() {
-          menu.classList.remove('open');
-          // Wait for CSS transition to finish, then hide
-          var onTransitionEnd = function(e) {
-            if (e.propertyName === 'max-height') {
-              menu.setAttribute('hidden', '');
-              menu.removeEventListener('transitionend', onTransitionEnd);
-            }
-          };
-          menu.addEventListener('transitionend', onTransitionEnd);
-        }
-        toggle.addEventListener('click', function() {
-          var expanded = toggle.getAttribute('aria-expanded') === 'true';
-          toggle.setAttribute('aria-expanded', String(!expanded));
-          if (expanded) {
-            closeMenu();
-          } else {
-            openMenu();
-          }
-        });
-
-        var buttonElements = document.querySelectorAll('.button-el');
-        buttonElements.forEach(function(button) {
-          button.addEventListener('click', function() {
-            // Закрываем меню
-            closeMenu();
-            toggle.setAttribute('aria-expanded', 'false');
-          });
-        });
-      })();
-    </script>
-    <script>
-      (function() {
-        var header = document.getElementById('header');
-        if (!header) return;
-        var lastIsBlurred = false;
-        function onScroll() {
-          var shouldBlur = window.scrollY > 10;
-          if (shouldBlur !== lastIsBlurred) {
-            header.classList.toggle('blurred', shouldBlur);
-            lastIsBlurred = shouldBlur;
-          }
-        }
-        window.addEventListener('scroll', onScroll, { passive: true });
-        onScroll();
-      })();
-    </script>
 </body>
-<!--	/* .
-	   ⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⢀⣀⣤⣤⣤⣀⣀⣀⣀⡀
-	   ⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⢀⣼⠟⠉⠉⠉⠉⠉⠉⠉⠙⠻⢶⣄
-	   ⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⣾⡏⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠙⣷⡀
-	   ⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⣸⡟⠄⣠⣶⠛⠛⠛⠛⠛⠛⠳⣦⡀⠄⠘⣿⡄
-	   ⠄⠄⠄⠄⠄⠄⠄⠄⠄⢠⣿⠁⠄⢹⣿⣦⣀⣀⣀⣀⣀⣠⣼⡇⠄⠄⠸⣷
-	   ⠄⠄⠄⠄⠄⠄⠄⠄⠄⣼⡏⠄⠄⠄⠉⠛⠿⠿⠿⠿⠛⠋⠁⠄⠄⠄⠄⣿⡄
-	   ⠄⠄⠄⠄⠄⠄⠄⠄⢠⣿⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⢻⡇
-	   ⠄⠄⠄⠄⠄⠄⠄⠄⣸⡇⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⢸⡇
-	   ⠄⠄⠄⠄⠄⠄⠄⠄⣿⠁⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⢸⣧
-	   ⠄⠄⠄⠄⠄⠄⠄⢸⡿⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠈⣿
-	   ⠄⠄⠄⠄⠄⠄⠄⣾⡇⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⣿
-	   ⠄⠄⠄⠄⠄⠄⠄⣿⠃⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⣿
-	   ⠄⠄⠄⠄⠄⠄⢰⣿⠄⠄⠄⠄⣠⡶⠶⠿⠿⠿⠿⢷⣦⠄⠄⠄⠄⠄⠄⠄⣿
-	   ⠄⠄⣀⣀⣀⠄⣸⡇⠄⠄⠄⠄⣿⡀⠄⠄⠄⠄⠄⠄⣿⡇⠄⠄⠄⠄⠄⠄⣿
-	   ⣠⡿⠛⠛⠛⠛⠻⠄⠄⠄⠄⠄⢸⣇⠄⠄⠄⠄⠄⠄⣿⠇⠄⠄⠄⠄⠄⠄⣿
-	   ⢻⣇⠄⠄⠄⠄⠄⠄⠄⠄⠄⢀⣼⡟⠄⠄⢀⣤⣤⣴⣿⠄⠄⠄⠄⠄⠄⠄⣿
-	   ⠈⠙⢷⣶⣦⣤⣤⣤⣴⣶⣾⠿⠛⠁⢀⣶⡟⠉⠄⠄⠄⠄⠄⠄⠄⠄⠄⢀⡟
-	   ⠄⠄⠄⠄⠉⠉⠉⠉⠉⠄⠄⠄⠄⠄⠈⣿⣆⡀⠄⠄⠄⠄⠄⠄⢀⣠⣴⡾⠃
-	   ⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠈⠛⠻⢿⣿⣾⣿⡿⠿⠟⠋⠁ */-->
 </html>
-

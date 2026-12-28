@@ -2,446 +2,151 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
-	"html/template"
+	"errors"
 	"log"
 	"net/http"
-	"os"
-	"sort"
 	"strconv"
+	"strings"
 
-	"github.com/xuri/excelize/v2"
+	"github.com/jackc/pgx/v5/pgconn"
 	"phonebook.astu.ru/pkg/models"
+	"phonebook.astu.ru/pkg/models/postgresql"
 )
 
+func (app *application) render(w http.ResponseWriter, name string, data any) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := app.pages.ExecuteTemplate(w, name, data); err != nil {
+		log.Printf("Шаблон %s: %v", name, err)
+	}
+}
+func wantsJSON(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "application/json")
+}
+
+func sendJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("Ответ JSON: %T", err)
+	}
+}
+
+func databaseError(w http.ResponseWriter, err error) {
+	switch err {
+	case postgresql.ErrChanged, postgresql.ErrLinked, postgresql.ErrDuplicate:
+		http.Error(w, err.Error(), 409)
+		return
+	case postgresql.ErrUnit:
+		http.Error(w, err.Error(), 422)
+		return
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		log.Printf("PostgreSQL SQLSTATE=%s", pgErr.Code)
+		if strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23") {
+			http.Error(w, "Проверьте значения полей и ограничения таблицы.", 422)
+			return
+		}
+	} else {
+		log.Printf("Ошибка обращения к PostgreSQL: %T", err)
+	}
+	http.Error(w, "База данных временно недоступна. Повторите попытку.", http.StatusServiceUnavailable)
+}
+
 func (app *application) home(w http.ResponseWriter, r *http.Request) {
-
-	files := []string{
-		"./ui/html/main.html",
-	}
-	units, err := app.units.GetUn(app.ctx)
-	audit, err := app.audit.GetAudit(app.ctx)
-
-	//app.authorized(w, r) ДОЛЖНО БЫТЬ КЭШИРОВАНИЕ НО Я НЕ ДОДУМАЛ КАК С НИМ РАБОТАТЬ
-
-	ts, err := template.ParseFiles(files...)
+	units, err := app.store.Units(r.Context())
 	if err != nil {
-		app.serverError(w, err)
+		databaseError(w, err)
 		return
 	}
-
-	data := struct {
-		Units []*models.Units
-		Audit *models.Table_audit
-	}{
-		Units: units,
-		Audit: audit,
-	}
-
-	err = ts.Execute(w, data)
+	last, err := app.store.LastModified(r.Context())
 	if err != nil {
-		app.serverError(w, err)
-		return
+		log.Printf("Дата обновления недоступна (%T)", err)
 	}
+	app.render(w, "main.html", struct {
+		Units   []models.Unit
+		LastMod string
+	}{units, last})
 }
 
-func sortedEmUn(emun []*models.EmpUnit) []*models.EmpUnit {
-	for i := 0; i < len(emun); i++ {
-		sort.Slice(emun[i].Employees, func(j, z int) bool {
-			return emun[i].Employees[j].SerialNum < emun[i].Employees[z].SerialNum
-		})
-	}
-	return emun
-}
-
-func (app *application) handlerSearch(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query().Get("q")
-	if query != "" {
-		emp, err := app.employees.GetSearchEmp(app.ctx, query)
+func (app *application) admin(w http.ResponseWriter, r *http.Request, s session) {
+	if wantsJSON(r) {
+		units, employees, err := app.store.Snapshot(r.Context())
 		if err != nil {
-			app.errorLog.Fatal(err)
-		}
-		unit, err := app.units.GetUn(app.ctx)
-		if err != nil {
-			app.errorLog.Fatal(err)
-		}
-		emun := app.UnifEmpUnit(emp, unit)
-		emun = sortedEmUn(emun)
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		json.NewEncoder(w).Encode(emun)
-	} else if query == "" {
-		http.Redirect(w, r, "/", 200)
-	}
-}
-
-func (app *application) AdminPage(w http.ResponseWriter, r *http.Request) {
-	type AdminConfig struct {
-		Login string `json:"login"`
-		Pass  string `json:"pass"`
-	}
-	file, err := os.ReadFile("./admin.json")
-	if err != nil {
-		log.Fatal(err)
-	}
-	var config AdminConfig
-	err = json.Unmarshal(file, &config)
-	if r.Method == "POST" {
-		login := r.FormValue("login")
-		pass := r.FormValue("password")
-		if login != "" && pass != "" {
-			if login == config.Login && pass == config.Pass {
-				app.flag = true
-				http.Redirect(w, r, "/admin", http.StatusFound)
-				return
-			} else {
-				http.Redirect(w, r, "/", http.StatusFound)
-				return
-			}
-		} else {
-			http.Redirect(w, r, "author", http.StatusFound)
+			databaseError(w, err)
 			return
 		}
-	} else {
-		files := []string{
-			"./ui/html/login.html",
-		}
+		sendJSON(w, group(units, employees, "", nil))
+		return
+	}
+	app.render(w, "adminForm.html", s.csrf)
+}
 
-		ts, err := template.ParseFiles(files...)
+// visible управляет пунктом меню. Как и в исходной версии, в поиск и
+// выгрузку входят также дочерние отделы без собственной кнопки.
+func group(units []models.Unit, staff []models.Employee, query string, selected *int) []models.Group {
+	out := make([]models.Group, 0, len(units))
+	index := map[string]int{}
+	target := ""
+	for _, u := range units {
+		u.Version = ""
+		if selected != nil && u.ID == *selected && u.Visible == 1 {
+			target = models.Key(u.Label)
+		}
+		key := models.Key(u.Label)
+		if _, ok := index[key]; !ok {
+			index[key] = len(out)
+		}
+		out = append(out, models.Group{Unit: u, Employees: []models.Employee{}})
+	}
+	if selected != nil && target == "" {
+		return []models.Group{}
+	}
+	q := models.Key(query)
+	for _, e := range staff {
+		k := models.Key(e.Unit)
+		i, ok := index[k]
+		if !ok || k == "" {
+			continue
+		}
+		if selected != nil && k != target && models.Key(e.UnitGen) != target {
+			continue
+		}
+		u := out[i].Unit
+		if q != "" && !strings.Contains(models.Key(strings.Join([]string{e.Fio, e.JobTitle, e.Email, e.Cabinet, e.ShortNum, e.Unit, e.UnitGen, u.Label, u.Phone, u.Email}, " ")), q) {
+			continue
+		}
+		e.Version = ""
+		out[i].Employees = append(out[i].Employees, e)
+	}
+	filtered := out[:0]
+	for _, g := range out {
+		if len(g.Employees) > 0 || (selected != nil && g.Unit.ID == *selected) ||
+			(selected == nil && (q == "" || strings.Contains(models.Key(g.Unit.Label+" "+g.Unit.Email+" "+g.Unit.Phone), q))) {
+			filtered = append(filtered, g)
+		}
+	}
+	return filtered
+}
+
+func (app *application) search(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	var id *int
+	if r.URL.Query().Has("unit_id") {
+		n, err := strconv.Atoi(r.URL.Query().Get("unit_id"))
 		if err != nil {
-			app.serverError(w, err)
+			http.Error(w, "Некорректное подразделение", 400)
 			return
 		}
-
-		err = ts.Execute(w, nil)
-		if err != nil {
-			app.serverError(w, err)
-			return
-		}
+		id = &n
 	}
-}
-
-func (app *application) AdminInter(w http.ResponseWriter, r *http.Request) {
-	if app.flag {
-		files := []string{
-			"./ui/html/adminForm.html",
-		}
-
-		units, err := app.units.GetUn(app.ctx)
-		if err != nil {
-			app.errorLog.Fatal(err)
-		}
-		employess, err := app.employees.GetEmp(app.ctx)
-		if err != nil {
-			app.errorLog.Fatal(err)
-		}
-		emun := app.UnifEmpUnit(employess, units)
-		emun = sortedEmUn(emun)
-
-		if r.Header.Get("Accept") == "application/json" {
-			w.Header().Set("Content-Type", "application/json")
-			if err := json.NewEncoder(w).Encode(emun); err != nil {
-				app.serverError(w, err)
-			}
-			return
-		}
-
-		//app.authorized(w, r) ДОЛЖНО БЫТЬ КЭШИРОВАНИЕ НО Я НЕ ДОДУМАЛ КАК С НИМ РАБОТАТЬ
-
-		ts, err := template.ParseFiles(files...)
-		if err != nil {
-			app.serverError(w, err)
-			return
-		}
-
-		data := struct {
-			Units []*models.Units
-		}{
-			Units: units,
-		}
-
-		err = ts.Execute(w, data)
-		if err != nil {
-			app.serverError(w, err)
-			return
-		}
-	} else {
-		http.Redirect(w, r, "/author", http.StatusFound)
+	if id == nil && q == "" {
+		sendJSON(w, []models.Group{})
 		return
 	}
-
-}
-
-func (app application) getEmployeesHandler(w http.ResponseWriter, r *http.Request) {
-	units, err := app.units.GetUn(app.ctx)
+	units, staff, err := app.store.Snapshot(r.Context())
 	if err != nil {
-		app.errorLog.Fatal(err)
-	}
-	employees, err := app.employees.GetEmp(app.ctx)
-	if err != nil {
-		app.errorLog.Fatal(err)
-	}
-
-	eun := app.UnifEmpUnit(employees, units)
-
-	var emp []*models.Employees
-	for _, v := range eun {
-		for _, e := range v.Employees {
-			emp = append(emp, &e)
-		}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(emp)
-}
-
-func (app application) createEmpHandler(w http.ResponseWriter, r *http.Request) {
-	var emp *models.Employees
-	if err := json.NewDecoder(r.Body).Decode(&emp); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		databaseError(w, err)
 		return
 	}
-	fmt.Println(emp)
-
-	err := app.employees.CreateEm(app.ctx, emp)
-	fmt.Println(err)
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(emp); err != nil {
-		app.errorLog.Printf("Error encoding JSON: %v", err)
-		http.Error(w, `{"error": "JSON encoding error"}`, http.StatusInternalServerError)
-		return
-	}
-}
-
-func (app application) updateEmpHandler(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-
-	var emp *models.Employees
-
-	if err := json.NewDecoder(r.Body).Decode(&emp); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	emp.ID, _ = strconv.Atoi(id)
-
-	_ = app.employees.UpdateEm(app.ctx, emp)
-	/*if err != nil {
-		app.errorLog.Println(err)
-	}*/
-
-	w.WriteHeader(http.StatusOK)
-}
-
-func (app application) deleteEmpHandler(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-
-	_ = app.employees.DelEm(app.ctx, id)
-
-	w.WriteHeader(http.StatusOK)
-}
-
-func (app application) getUnitsHandler(w http.ResponseWriter, r *http.Request) {
-	units, err := app.units.GetUn(app.ctx)
-	if err != nil {
-		app.errorLog.Printf("Error getting units: %v", err)
-		http.Error(w, `{"error": "Internal server error"}`, http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(units); err != nil {
-		app.errorLog.Printf("Error encoding JSON: %v", err)
-		http.Error(w, `{"error": "JSON encoding error"}`, http.StatusInternalServerError)
-		return
-	}
-}
-
-func (app application) createUnitHandler(w http.ResponseWriter, r *http.Request) {
-	var unit *models.Units
-	if err := json.NewDecoder(r.Body).Decode(&unit); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	_ = app.units.CreateUn(app.ctx, unit)
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(unit); err != nil {
-		app.errorLog.Printf("Error encoding JSON: %v", err)
-		http.Error(w, `{"error": "JSON encoding error"}`, http.StatusInternalServerError)
-		return
-	}
-}
-
-func (app application) updateUnitHandler(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-
-	var unit *models.Units
-
-	if err := json.NewDecoder(r.Body).Decode(&unit); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	unit.ID, _ = strconv.Atoi(id)
-
-	_ = app.units.UpdateUn(app.ctx, unit)
-	/*if err != nil {
-		app.errorLog.Println(err)
-	}*/
-
-	w.WriteHeader(http.StatusOK)
-}
-
-func (app application) deleteUnitHandler(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-
-	_ = app.units.DelUn(app.ctx, id)
-
-	w.WriteHeader(http.StatusOK)
-}
-
-func (app *application) ExcelDownload(w http.ResponseWriter, r *http.Request) {
-	// Создаем новый файл Excel
-	f := excelize.NewFile()
-	defer f.Close()
-
-	// Устанавливаем название листа
-	f.SetSheetName("Sheet1", "Справочник")
-
-	// Получаем данные
-	emp, err := app.employees.GetEmp(app.ctx)
-	if err != nil {
-		app.errorLog.Fatal(err)
-		http.Error(w, "Ошибка получения сотрудников", http.StatusInternalServerError)
-		return
-	}
-
-	unit, err := app.units.GetUn(app.ctx)
-	if err != nil {
-		app.errorLog.Fatal(err)
-		http.Error(w, "Ошибка получения отделов", http.StatusInternalServerError)
-		return
-	}
-
-	emun := app.UnifEmpUnit(emp, unit)
-	emun = sortedEmUn(emun)
-
-	currentRow := 1 // Начинаем с 1 строки (в Excel строки начинаются с 1)
-
-	// Создаем стиль для объединенных ячеек отделов
-	departmentStyle, err := f.NewStyle(&excelize.Style{
-		Fill: excelize.Fill{
-			Type:    "pattern",
-			Color:   []string{"#0c2b59"},
-			Pattern: 1,
-		},
-		Font: &excelize.Font{
-			Bold:  true,
-			Size:  14,
-			Color: string("#ffffff"),
-		},
-		Alignment: &excelize.Alignment{
-			Horizontal: "center",
-			Vertical:   "center",
-		},
-	})
-	if err != nil {
-		app.errorLog.Printf("Ошибка создания стиля: %v", err)
-	}
-
-	// Создаем стиль для заголовков сотрудников
-	headerStyle, err := f.NewStyle(&excelize.Style{
-		Font: &excelize.Font{
-			Bold: true,
-		},
-		Fill: excelize.Fill{
-			Type:    "pattern",
-			Color:   []string{"#6a94d3"},
-			Pattern: 1,
-		},
-	})
-
-	cellStyle, err := f.NewStyle(&excelize.Style{
-		Font: &excelize.Font{
-			Size: 14,
-		},
-	})
-
-	if err != nil {
-		app.errorLog.Printf("Ошибка создания стиля заголовков: %v", err)
-	}
-
-	// Добавляем заголовки для данных сотрудников (если нужно)
-	headers := []string{"Должность", "Номер", "ФИО", "Email", "Кабинет"}
-	for i, header := range headers {
-		cell, _ := excelize.CoordinatesToCellName(i+1, currentRow)
-		f.SetCellValue("Справочник", cell, header)
-		if headerStyle != 0 {
-			f.SetCellStyle("Справочник", cell, cell, headerStyle)
-		}
-	}
-	currentRow++
-
-	for _, v := range emun {
-		// Объединяем ячейки для отдела (A:E - 5 колонок)
-		startCell, _ := excelize.CoordinatesToCellName(1, currentRow) // A
-		endCell, _ := excelize.CoordinatesToCellName(5, currentRow)   // E
-
-		err := f.MergeCell("Справочник", startCell, endCell)
-		if err != nil {
-			app.errorLog.Printf("Ошибка объединения ячеек: %v", err)
-		}
-
-		// Заполняем объединенную ячейку данными отдела
-		f.SetCellValue("Справочник", startCell, v.Unit.Label+" - "+v.Unit.Email)
-
-		// Применяем стиль к объединенной ячейке
-		if departmentStyle != 0 {
-			f.SetCellStyle("Справочник", startCell, endCell, departmentStyle)
-		}
-
-		currentRow++
-
-		// Добавляем сотрудников отдела
-		for _, w := range v.Employees {
-			// Заполняем данные сотрудника
-			f.SetCellValue("Справочник", "A"+strconv.Itoa(currentRow), w.JobTitle)
-			f.SetCellStyle("Справочник", "A"+strconv.Itoa(currentRow), "A"+strconv.Itoa(currentRow), cellStyle)
-			f.SetCellValue("Справочник", "B"+strconv.Itoa(currentRow), w.ShortNum)
-			f.SetCellStyle("Справочник", "B"+strconv.Itoa(currentRow), "B"+strconv.Itoa(currentRow), cellStyle)
-			f.SetCellValue("Справочник", "C"+strconv.Itoa(currentRow), w.Fio)
-			f.SetCellStyle("Справочник", "C"+strconv.Itoa(currentRow), "C"+strconv.Itoa(currentRow), cellStyle)
-			f.SetCellValue("Справочник", "D"+strconv.Itoa(currentRow), w.Email)
-			f.SetCellStyle("Справочник", "D"+strconv.Itoa(currentRow), "D"+strconv.Itoa(currentRow), cellStyle)
-			f.SetCellValue("Справочник", "E"+strconv.Itoa(currentRow), w.Cabinet)
-			f.SetCellStyle("Справочник", "E"+strconv.Itoa(currentRow), "E"+strconv.Itoa(currentRow), cellStyle)
-
-			currentRow++
-		}
-
-		// Добавляем пустую строку между отделами для лучшей читаемости
-		currentRow++
-	}
-
-	// Устанавливаем авто-ширину колонок для лучшего отображения
-	f.SetColWidth("Справочник", "A", "A", 100) // Должность
-	f.SetColWidth("Справочник", "B", "B", 15)  // Короткий номер
-	f.SetColWidth("Справочник", "C", "C", 50)  // ФИО
-	f.SetColWidth("Справочник", "D", "D", 35)  // Email
-	f.SetColWidth("Справочник", "E", "E", 20)  // Кабинет
-
-	// Устанавливаем заголовки HTTP ответа
-	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	w.Header().Set("Content-Disposition", "attachment; filename=Phonebook.xlsx")
-	w.Header().Set("Content-Transfer-Encoding", "binary")
-	w.Header().Set("Expires", "0")
-
-	// Записываем файл в ResponseWriter
-	if err := f.Write(w); err != nil {
-		app.errorLog.Printf("Ошибка записи Excel файла: %v", err)
-		http.Error(w, "Ошибка при создании файла", http.StatusInternalServerError)
-		return
-	}
+	sendJSON(w, group(units, staff, q, id))
 }

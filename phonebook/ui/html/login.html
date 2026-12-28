@@ -1,25 +1,19 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="/static/css/loginPage.css">
-    <title>Document</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход · Телефонный справочник АГТУ</title>
+  <link rel="stylesheet" href="/static/css/admin.css">
 </head>
-<body>
-    <form id="authFrom" method="post">
-        <div class="inter">Авторизация</div>
-        <div class="container">
-            <label for="login">Логин</label>
-            <input type="text" name="login" placeholder="user" id="login">
-        </div>
-        <div class="container">
-            <label for="password">Пароль</label>
-            <input type="password" name="password" placeholder="123" id="password">
-        </div>
-        <div class="container">
-            <button><b>Войти</b></button>
-        </div>
-    </form>
+<body class="auth">
+  <form method="post" action="/author" class="card">
+    <a href="/">← Телефонный справочник АГТУ</a>
+    <h1>Вход администратора</h1>
+    {{if .}}<p role="alert">{{.}}</p>{{end}}
+    <label>Логин<input name="login" autocomplete="username" required autofocus></label>
+    <label>Пароль<input type="password" name="password" autocomplete="current-password" required></label>
+    <button class="primary">Войти</button>
+  </form>
 </body>
 </html>
