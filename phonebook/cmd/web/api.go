@@ -69,7 +69,7 @@ func (app *application) employees(w http.ResponseWriter, r *http.Request, _ sess
 		w.WriteHeader(204)
 	default:
 		var e models.Employee
-		if !decode(w, r, &e, "fio unit job_title email cabinet short_num unit_general serialnum parent") {
+		if !decode(w, r, &e, "fio unit job_title email cabinet external_phone short_num unit_general serialnum parent") {
 			return
 		}
 		if r.Method == "PUT" {
@@ -79,7 +79,12 @@ func (app *application) employees(w http.ResponseWriter, r *http.Request, _ sess
 			}
 			e.ID = id
 		}
-		if strings.TrimSpace(e.Unit) == "" || strings.TrimSpace(e.Fio+e.JobTitle+e.Email+e.ShortNum+e.Cabinet) == "" {
+		e.ExternalPhone = strings.TrimSpace(e.ExternalPhone)
+		if e.ExternalPhone != "" && models.DialNumber(e.ExternalPhone) == "" {
+			http.Error(w, "Введите один внешний номер с кодом города или оставьте поле пустым.", 422)
+			return
+		}
+		if strings.TrimSpace(e.Unit) == "" || strings.TrimSpace(e.Fio+e.JobTitle+e.Email+e.ShortNum+e.ExternalPhone+e.Cabinet) == "" {
 			http.Error(w, "Выберите подразделение и заполните данные сотрудника.", 422)
 			return
 		}
@@ -100,6 +105,9 @@ func (app *application) units(w http.ResponseWriter, r *http.Request, _ session)
 		if err != nil {
 			databaseError(w, err)
 			return
+		}
+		for i := range rows {
+			rows[i].Phone = models.ExternalNumbers(rows[i].Phone)
 		}
 		sendJSON(w, rows)
 	case "DELETE":
@@ -126,6 +134,7 @@ func (app *application) units(w http.ResponseWriter, r *http.Request, _ session)
 			u.ID = id
 		}
 		u.Label = strings.TrimSpace(u.Label)
+		u.Phone = strings.TrimSpace(u.Phone)
 		if u.Label == "" || (u.Visible != 0 && u.Visible != 1) {
 			http.Error(w, "Проверьте название и видимость подразделения.", 422)
 			return

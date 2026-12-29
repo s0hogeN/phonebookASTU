@@ -35,13 +35,17 @@ func databaseError(w http.ResponseWriter, err error) {
 	case postgresql.ErrChanged, postgresql.ErrLinked, postgresql.ErrDuplicate:
 		http.Error(w, err.Error(), 409)
 		return
-	case postgresql.ErrUnit:
+	case postgresql.ErrUnit, postgresql.ErrPhone:
 		http.Error(w, err.Error(), 422)
 		return
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		log.Printf("PostgreSQL SQLSTATE=%s", pgErr.Code)
+		if pgErr.Code == "42703" && strings.Contains(pgErr.Message, "external_phone") {
+			http.Error(w, "Обновите базу справочника. Выполните миграцию 001_employee_external_phone.sql.", http.StatusServiceUnavailable)
+			return
+		}
 		if strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23") {
 			http.Error(w, "Проверьте значения полей и ограничения таблицы.", 422)
 			return
@@ -96,12 +100,19 @@ func group(units []models.Unit, staff []models.Employee, query string, selected 
 		if _, ok := index[key]; !ok {
 			index[key] = len(out)
 		}
-		out = append(out, models.Group{Unit: u, Employees: []models.Employee{}})
+		u.Phone = models.ExternalNumbers(u.Phone)
+		out = append(out, models.Group{Unit: u, Phones: models.DepartmentPhones(u.Phone), Employees: []models.Employee{}})
 	}
 	if selected != nil && target == "" {
 		return []models.Group{}
 	}
 	q := models.Key(query)
+	matches := make([]bool, len(out))
+	phoneMatches := make([]bool, len(out))
+	for i, g := range out {
+		matches[i] = q == "" || strings.Contains(models.Key(g.Unit.Label+" "+g.Unit.Email), q)
+		phoneMatches[i] = strings.Contains(models.Key(g.Unit.Phone), q) || models.MatchesPhone(g.Phones, q)
+	}
 	for _, e := range staff {
 		k := models.Key(e.Unit)
 		i, ok := index[k]
@@ -111,17 +122,21 @@ func group(units []models.Unit, staff []models.Employee, query string, selected 
 		if selected != nil && k != target && models.Key(e.UnitGen) != target {
 			continue
 		}
-		u := out[i].Unit
-		if q != "" && !strings.Contains(models.Key(strings.Join([]string{e.Fio, e.JobTitle, e.Email, e.Cabinet, e.ShortNum, e.Unit, e.UnitGen, u.Label, u.Phone, u.Email}, " ")), q) {
+		phoneMatch := phoneMatches[i]
+		if e.ExternalPhone != "" {
+			phoneMatch = strings.Contains(models.Key(e.ExternalPhone), q) || models.MatchesPhone(out[i].EmployeePhones(e), q)
+		}
+		if !matches[i] && !phoneMatch && !strings.Contains(models.Key(strings.Join([]string{e.Fio, e.JobTitle, e.Email, e.Cabinet, e.ShortNum, e.Unit, e.UnitGen}, " ")), q) {
 			continue
 		}
 		e.Version = ""
 		out[i].Employees = append(out[i].Employees, e)
 	}
 	filtered := out[:0]
-	for _, g := range out {
+	for i, g := range out {
 		if len(g.Employees) > 0 || (selected != nil && g.Unit.ID == *selected) ||
-			(selected == nil && (q == "" || strings.Contains(models.Key(g.Unit.Label+" "+g.Unit.Email+" "+g.Unit.Phone), q))) {
+			(selected == nil && (matches[i] || phoneMatches[i])) {
+			g.PhoneRuns = g.Runs()
 			filtered = append(filtered, g)
 		}
 	}

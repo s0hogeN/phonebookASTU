@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="/static/css/style.css">
-    <script defer src="/static/js/search.js"></script>
+    <link rel="stylesheet" href="/static/css/style.css?v=phones3">
+    <script defer src="/static/js/search.js?v=phones3"></script>
     <link href="/static/img/favicon.ico" rel="shortcut icon" type="image/x-icon">
     <title>Справочник</title>
 </head>
@@ -14,7 +14,6 @@
             <a href="/"><img class="header-img" src="/static/img/AGTU.png"></a>
             <a href="/"><div class="header-title">Телефонный справочник АГТУ</div></a>
         </div>
-        <a class="sign-in" href="/author">Войти</a>
     </header>
     <main>
         <div id="list">
@@ -26,7 +25,7 @@
                     <div class="logo-text">
                         <div class="univer-title">Астраханский государственный технический университет</div>
                         <div class="site-template">Сайт АГТУ: <a href="https://astu.ru">astu.ru</a></div>
-                        <div class="site-template">Образовательный портал: <a href="https://portal2.astu.ru">portal2.astu.ru</a></div>
+                        <div class="site-template">Образовательный портал: <a href="https://portal.astu.ru">portal.astu.ru</a></div>
                         <div class="site-template">Личный кабинет студента: <a href="https://kabinet.astu.ru">kabinet.astu.ru</a></div>
                         <div class="site-template">Расписание занятий: <a href="https://table.astu.ru">table.astu.ru</a></div>
                         <div class="site-template">Дата последнего обновления справочника: 
@@ -51,7 +50,7 @@
                     <button id="units-toggle" aria-controls="units-menu" class="dropdown-toggle" aria-expanded="false">Выбрать подразделение</button>
                     <div class="units-search">
                         <img src="/static/img/icon-search.png" alt="Search" class="search-icon">
-                        <input type="search" aria-label="Поиск по справочнику" placeholder="Найти..." id="search">
+                        <input type="search" aria-label="Поиск по справочнику" placeholder="ФИО, отдел или номер" id="search">
                     </div>
                 </div>
                 <div id="units-menu" class="dropdown-menu" hidden>
@@ -71,9 +70,7 @@
                         <div class="container-titles" id="container-titles">
                             <div class="el-title job-title job-general">Должность</div>
                             <div class="el-title phone-num phone-title" id="contact-title">Номер телефона</div>
-                            <div class="el-title short-phone-num">Короткий номер<br>
-                              <div class="phone-help">*только с телефонов АГТУ</div>
-                            </div>
+                            <div class="el-title short-phone-num">Добавочный номер</div>
                             <div class="el-title fio-title" id="info-title">ФИО</div>
                             <div class="el-title email email-title">Email</div>
                             <div class="el-title cabinet cabinet-title">Кабинет</div>
@@ -81,7 +78,7 @@
                         <div id="container-main" aria-live="polite">
                           <div class="tutorial">
                             <h2>Как пользоваться справочником?</h2>
-                            <h3>Довольно просто!</h3>
+                            <p>Наберите номер телефона, затем введите добавочный номер сотрудника, если он указан.</p>
                             <div>Если хотите искать <b>по подразделениям</b>, то жмёте на <b>эту кнопку</b> <img src="/static/img/image_btn.png" title="Это картинка кнопки" width="18%" alt=""> и выбираете нужное вам.</div>
                             <div>А если вы знаете <b>Фамилию</b>, <b>номер телефона</b>, или любую <b>другую информацию</b>, то смело можете писать всё в строку <b>поиска</b> <img src="/static/img/image_search.png" title="Это картинка поиска" width="12%" alt="">. Сайт выведет нужную вам информацию сразу.</div>
                           </div>

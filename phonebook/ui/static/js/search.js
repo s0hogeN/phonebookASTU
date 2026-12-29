@@ -58,49 +58,58 @@ document.addEventListener('click', event => {
     if (!menu.hidden && !menu.contains(event.target) && event.target !== toggle) setOpen(false);
 });
 
-function contacts(parent, value, isPhone) {
-    const parts = value.trim().split(/[\s,;]+/).filter(Boolean);
-    parts.forEach((v, i) => {
+function mailLinks(parent, value) {
+    value.trim().split(/[\s,;]+/).filter(Boolean).forEach((email, i) => {
         if (i) parent.append(element('br'));
-        const label = isPhone && /^\d{3}$/.test(v) ? '8(851)261-4' + v[0] + '-' + v.slice(1) : v;
-        const a = element('a','',label);
-        if (isPhone) {
-            const num = label.replace(/[^+\d]/g,'');
-            if (num) a.href = 'tel:' + num;
-        } else {
-            a.href = 'mailto:' + encodeURIComponent(v).replace('%40','@');
-            const icon = element('img');
-            icon.src = '/static/img/mail.png';
-            icon.alt = '';
-            a.prepend(icon);
-        }
+        const a = element('a','',email);
+        a.href = 'mailto:' + encodeURIComponent(email).replace('%40','@');
+        const icon = element('img');
+        icon.src = '/static/img/mail.png';
+        icon.alt = '';
+        a.prepend(icon);
         parent.append(a);
     });
+}
+
+function externalCell(phones) {
+    const box = element('div','external-numbers');
+    const list = element('div','external-list');
+    for (const phone of phones) {
+        const label = element(phone.dial ? 'a' : 'span','external-phone',phone.label);
+        if (phone.dial) label.href = 'tel:' + phone.dial;
+        const line = element('div','external-line');
+        line.append(label);
+        list.append(line);
+    }
+    if (!phones.length) list.append(element('span','phone-empty','—'));
+    box.append(list);
+    return box;
 }
 
 function rowFor(e) {
     const row = element('div','container-row');
     if (e.parent === 'yes') row.classList.add('parent');
     if (e.parent === 'last') row.classList.add('last_parent');
-    function cell(cls, text, kind) {
+    function cell(cls, text) {
         const node = element('div','cont-el ' + cls);
         const p = element('p');
-        if (kind && text) contacts(p,text,kind === 'phone');
+        if (cls === 'email' && text) mailLinks(p,text);
         else p.textContent = text || '—';
         node.append(p);
         return node;
     }
     const job = cell('job-title',e.job_title);
-    const phone = cell('phone-num',e.short_num,'phone');
-    const email = cell('email',e.email,'email');
+    const email = cell('email',e.email);
     const fio = cell('fio',e.fio);
+    const internal = cell('internal-number',e.short_num);
     if (mobile.matches) {
         const details = element('div','cont-info-1');
         const links = element('div','cont-info-2');
         details.append(fio,job);
-        links.append(phone,email);
+        internal.prepend(element('span','internal-label','Добавочный номер'));
+        links.append(internal,email);
         row.append(details,links);
-    } else row.append(job,phone,cell('phone-num',e.short_num),fio,email);
+    } else row.append(job,internal,fio,email);
     row.append(cell('cabinet',e.cabinet));
     return row;
 }
@@ -110,18 +119,33 @@ function draw() {
     $('contact-title').textContent = mobile.matches ? 'Контакты' : 'Номер телефона';
     if (!lastGroups) return;
     const fragment = document.createDocumentFragment();
-    for (const {unit, employees} of lastGroups) {
+    for (const {unit, employees, phones, phone_runs: runs} of lastGroups) {
         const title = element('div','unit-title');
         title.append(element('div','',unit.label));
         if (unit.email) {
             const mail = element('div','contact');
-            contacts(mail,unit.email,false);
+            mailLinks(mail,unit.email);
             title.append(mail);
         }
-        if (unit.phone) title.append(element('div','contact',unit.phone));
         fragment.append(title);
-        if (!employees.length && !unit.phone && !unit.email) fragment.append(element('p','hint','В подразделении пока нет контактов.'));
-        for (const e of employees) fragment.append(rowFor(e));
+        if (!employees.length) {
+            const external = externalCell(phones);
+            external.prepend(element('span','external-label','Внешний телефон'));
+            title.append(external);
+            if (!phones.length && !unit.email) fragment.append(element('p','hint','В подразделении пока нет контактов.'));
+            continue;
+        }
+        let offset = 0;
+        for (const run of runs) {
+            const group = element('div','unit-rows');
+            const external = externalCell(run.phones);
+            if (mobile.matches) external.prepend(element('span','external-label','Внешний телефон'));
+            const staff = element('div','staff-rows');
+            for (const e of employees.slice(offset,offset+run.count)) staff.append(rowFor(e));
+            offset += run.count;
+            group.append(external,staff);
+            fragment.append(group);
+        }
     }
     if (!lastGroups.length) fragment.append(element('p','hint',selected ? 'Подразделение недоступно. Обновите страницу.' : 'Ничего не найдено.'));
     results.replaceChildren(fragment);

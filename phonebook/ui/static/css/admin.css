@@ -111,3 +111,9 @@ dialog input,dialog select {font-size:15px}
     #fields {display:block}
     .actions {position:sticky;bottom:-16px;background:white;padding:12px 0}
 }
+.phone-lines {white-space:pre-line}
+#fields .phones {margin:14px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;min-width:0}
+.phones legend {font-size:14px;font-weight:600}
+.phone-input {display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:8px;align-items:center;margin-bottom:6px}
+.phone-input button {padding:6px;color:#993d26;font-size:19px}
+.more-phone {font-size:14px;padding:5px 10px;margin-top:6px}

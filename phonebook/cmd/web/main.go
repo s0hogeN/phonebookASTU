@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"time"
@@ -20,12 +21,14 @@ import (
 )
 
 type application struct {
-	store    *postgresql.Store
-	pages    *template.Template
-	sessions sessionStore
-	username string
-	password [32]byte
-	secure   bool
+	store        *postgresql.Store
+	pages        *template.Template
+	sessions     sessionStore
+	attempts     loginLimiter
+	trustedProxy netip.Addr
+	username     string
+	password     [32]byte
+	secure       bool
 }
 
 type credentials struct {
@@ -93,7 +96,16 @@ func main() {
 	addr := flag.String("addr", ":8080", "Сетевой адрес HTTP")
 	dsn := flag.String("dsn", "", "Строка подключения к PostgreSQL")
 	secure := flag.Bool("secure-cookie", true, "Требовать HTTPS для cookie сессии")
+	proxy := flag.String("trusted-proxy", "", "IP прокси, который перезаписывает X-Real-IP")
 	flag.Parse()
+	var trusted netip.Addr
+	if *proxy != "" {
+		addr, err := netip.ParseAddr(*proxy)
+		if err != nil || addr.Zone() != "" {
+			log.Fatal("Укажите один IP-адрес в -trusted-proxy")
+		}
+		trusted = addr.Unmap()
+	}
 	pages, err := template.ParseGlob("./ui/html/*.html")
 	if err != nil {
 		log.Fatal(err)
@@ -117,7 +129,7 @@ func main() {
 		log.Print("Вход отключён. Укажите PHONEBOOK_ADMIN_PASSWORD или проверьте admin.json.")
 	}
 	app := &application{
-		store: &postgresql.Store{DB: db}, pages: pages, secure: *secure,
+		trustedProxy: trusted, store: &postgresql.Store{DB: db}, pages: pages, secure: *secure,
 		username: admin.Login, password: sha256.Sum256([]byte(admin.Pass)),
 	}
 	srv := http.Server{

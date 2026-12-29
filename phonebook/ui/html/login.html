@@ -5,15 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Вход · Телефонный справочник АГТУ</title>
   <link rel="stylesheet" href="/static/css/admin.css">
+  {{if .Retry}}<script defer src="/static/js/login.js"></script>{{end}}
 </head>
 <body class="auth">
   <form method="post" action="/author" class="card">
     <a href="/">← Телефонный справочник АГТУ</a>
     <h1>Вход администратора</h1>
-    {{if .}}<p role="alert">{{.}}</p>{{end}}
-    <label>Логин<input name="login" autocomplete="username" required autofocus></label>
-    <label>Пароль<input type="password" name="password" autocomplete="current-password" required></label>
-    <button class="primary">Войти</button>
+    {{if .Retry}}
+      <p role="alert">Слишком много неудачных попыток. Вход временно заблокирован.</p>
+      <p>Повторить вход можно через <strong id="retry" data-seconds="{{.Retry}}">{{.Wait}}</strong>.</p>
+      <a href="/author">Проверить доступ</a>
+    {{else}}
+      {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+      <label>Логин<input name="login" autocomplete="username" required autofocus></label>
+      <label>Пароль<input type="password" name="password" autocomplete="current-password" required></label>
+      <button class="primary">Войти</button>
+    {{end}}
   </form>
 </body>
 </html>

@@ -32,7 +32,7 @@ func TestStore(t *testing.T) {
 	_, err = db.Exec(ctx, `
  CREATE TEMP TABLE units (id serial primary key,label text,serialnum int,visible int,email text,phone text);
  CREATE TEMP TABLE employees (id serial primary key,fio text,unit text,job_title text,email text,
- cabinet text,short_num text,unit_general text,serialnum int,parent text);
+ cabinet text,external_phone text,short_num text,unit_general text,serialnum int,parent text);
  CREATE TEMP TABLE table_audit (last_modified timestamp);`)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestStore(t *testing.T) {
 	if _, err = s.SaveUnit(ctx, models.Unit{Label: " кафедра "}, true); err != ErrDuplicate {
 		t.Fatal(err)
 	}
-	e, err := s.SaveEmployee(ctx, models.Employee{Unit: u.Label, UnitGen: u.Label, Fio: "Тест"}, true)
+	e, err := s.SaveEmployee(ctx, models.Employee{Unit: u.Label, UnitGen: u.Label, Fio: "Тест", ExternalPhone: "12-34-56", ShortNum: "001"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, staff, err := s.Snapshot(ctx)
-	if err != nil || len(staff) != 1 || staff[0].Unit != u.Label || staff[0].UnitGen != u.Label {
+	if err != nil || len(staff) != 1 || staff[0].Unit != u.Label || staff[0].UnitGen != u.Label || staff[0].ExternalPhone != "12-34-56" {
 		t.Fatal(staff, err)
 	}
 	if err = s.DeleteEmployee(ctx, e.ID, e.Version); err != ErrChanged {
@@ -69,9 +69,14 @@ func TestStore(t *testing.T) {
 	}
 	e = staff[0]
 	e.Fio = "Новая запись"
+	e.ExternalPhone = ""
 	saved, err := s.SaveEmployee(ctx, e, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	staff, err = s.Employees(ctx)
+	if err != nil || len(staff) != 1 || staff[0].ExternalPhone != "" || staff[0].ShortNum != "001" {
+		t.Fatal(staff, err)
 	}
 	if _, err = s.SaveEmployee(ctx, e, false); err != ErrChanged {
 		t.Fatal(err)

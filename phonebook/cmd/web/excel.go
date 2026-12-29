@@ -32,46 +32,91 @@ func workbook(groups []models.Group) (*bytes.Buffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i, width := range []float64{65, 20, 46, 34, 17} {
+	for i, width := range []float64{50, 30, 25, 46, 34, 17} {
 		col := string(rune('A' + i))
 		if err := f.SetColWidth(sheet, col, col, width); err != nil {
 			return nil, err
 		}
 	}
-	if err := f.SetSheetRow(sheet, "A1", &[]string{"Должность", "Номер", "ФИО", "Email", "Кабинет"}); err != nil {
+	if err := f.SetSheetRow(sheet, "A1", &[]string{"Должность", "Номер телефона", "Добавочный номер", "ФИО", "Email", "Кабинет"}); err != nil {
 		return nil, err
 	}
-	if err := f.SetCellStyle(sheet, "A1", "E1", heading); err != nil {
+	if err := f.SetCellStyle(sheet, "A1", "F1", heading); err != nil {
+		return nil, err
+	}
+	phoneStyle, err := f.NewStyle(&excelize.Style{
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
+		Font:      &excelize.Font{Color: "0F3670", Bold: true},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"F1F6FC"}, Pattern: 1},
+	})
+	if err != nil {
 		return nil, err
 	}
 	row := 2
 	for _, g := range groups {
 		line := strconv.Itoa(row)
-		if err := f.MergeCell(sheet, "A"+line, "E"+line); err != nil {
+		if err := f.MergeCell(sheet, "A"+line, "F"+line); err != nil {
 			return nil, err
 		}
 		parts := []string{g.Unit.Label}
 		if g.Unit.Email != "" {
 			parts = append(parts, g.Unit.Email)
 		}
-		if g.Unit.Phone != "" {
-			parts = append(parts, g.Unit.Phone)
-		}
 		if err := f.SetCellStr(sheet, "A"+line, strings.Join(parts, " — ")); err != nil {
 			return nil, err
 		}
-		if err := f.SetCellStyle(sheet, "A"+line, "E"+line, department); err != nil {
+		if err := f.SetCellStyle(sheet, "A"+line, "F"+line, department); err != nil {
 			return nil, err
 		}
 		if err := f.SetRowHeight(sheet, row, 34); err != nil {
 			return nil, err
 		}
 		row++
+		start := row
 		for _, e := range g.Employees {
-			if err := f.SetSheetRow(sheet, "A"+strconv.Itoa(row), &[]string{e.JobTitle, e.ShortNum, e.Fio, e.Email, e.Cabinet}); err != nil {
+			if err := f.SetSheetRow(sheet, "A"+strconv.Itoa(row), &[]string{e.JobTitle, "", e.ShortNum, e.Fio, e.Email, e.Cabinet}); err != nil {
 				return nil, err
 			}
 			row++
+		}
+		// Оставляем телефон доступным даже для отдела без персональных записей.
+		if row == start {
+			row++
+		}
+		writeMerged := func(col, value string, from, to int) error {
+			first, last := col+strconv.Itoa(from), col+strconv.Itoa(to)
+			if first != last {
+				if err := f.MergeCell(sheet, first, last); err != nil {
+					return err
+				}
+			}
+			if err := f.SetCellStr(sheet, first, value); err != nil {
+				return err
+			}
+			return f.SetCellStyle(sheet, first, last, phoneStyle)
+		}
+		if err := f.SetCellStyle(sheet, "C"+strconv.Itoa(start), "C"+strconv.Itoa(row-1), phoneStyle); err != nil {
+			return nil, err
+		}
+		for _, run := range g.PhoneRuns {
+			var numbers []string
+			for _, phone := range run.Phones {
+				numbers = append(numbers, phone.Label)
+			}
+			if len(numbers) == 0 {
+				numbers = []string{"—"}
+			}
+			end := start + run.Count
+			if err := writeMerged("B", strings.Join(numbers, "\n"), start, end-1); err != nil {
+				return nil, err
+			}
+			height := max(21, 20*float64(len(numbers))/float64(run.Count))
+			for i := start; i < end; i++ {
+				if err := f.SetRowHeight(sheet, i, height); err != nil {
+					return nil, err
+				}
+			}
+			start = end
 		}
 		row++
 	}

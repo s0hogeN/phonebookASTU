@@ -48,10 +48,20 @@ func (s *Store) SaveUnit(ctx context.Context, u models.Unit, create bool) (model
 		if err != nil {
 			return err
 		}
+		phone := u.Phone
+		unchanged := false
 		for _, v := range all {
+			if !create && v.ID == u.ID && models.ExternalNumbers(v.Phone) == u.Phone {
+				// При правке других полей оставляем исходное значение в БД.
+				phone = v.Phone
+				unchanged = true
+			}
 			if (create || v.ID != u.ID) && models.Key(v.Label) == models.Key(u.Label) {
 				return ErrDuplicate
 			}
+		}
+		if !unchanged && !models.ValidDepartmentPhones(phone) {
+			return ErrPhone
 		}
 		if create {
 			return tx.QueryRow(ctx, `INSERT INTO units(label,serialnum,visible,email,phone)
@@ -72,7 +82,7 @@ func (s *Store) SaveUnit(ctx context.Context, u models.Unit, create bool) (model
    serialnum=CASE WHEN serialnum IS NULL AND $2::integer=0 THEN NULL ELSE $2 END,
    visible=$3,email=CASE WHEN email IS NULL AND $4::text='' THEN NULL ELSE $4 END,
    phone=CASE WHEN phone IS NULL AND $5::text='' THEN NULL ELSE $5 END
-   WHERE id=$6 RETURNING xmin::text`, u.Label, u.SerialNum, u.Visible, u.Email, u.Phone, u.ID).Scan(&u.Version)
+   WHERE id=$6 RETURNING xmin::text`, u.Label, u.SerialNum, u.Visible, u.Email, phone, u.ID).Scan(&u.Version)
 		if err != nil || old == u.Label {
 			return err
 		}

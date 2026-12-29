@@ -55,7 +55,7 @@ func signIn(t *testing.T, h http.Handler, old *http.Cookie) *http.Cookie {
 func TestIndependentSessions(t *testing.T) {
 	app, h := fixture(t)
 	bad := request(h, "POST", "/author", "login=admin&password=wrong", nil, "")
-	if bad.Code != 401 || len(bad.Result().Cookies()) != 0 {
+	if bad.Code != 401 || len(bad.Result().Cookies()) != 1 || bad.Result().Cookies()[0].Name != browserCookie {
 		t.Fatal("bad password accepted")
 	}
 	check := func(c *http.Cookie, code int) {
